@@ -1,0 +1,203 @@
+# GitLab CI configuration generated for Node.js project 'uptimerobot_mcp'
+# This configuration follows DevSecOps best practices for secure CI/CD pipelines.
+
+stages:
+  - build
+  - test
+  - security
+  - deploy
+
+# Cache configuration to speed up builds by reusing node_modules across pipelines
+cache:
+  key: ${CI_COMMIT_REF_SLUG}
+  paths:
+    - node_modules/
+
+build_job:
+  stage: build
+  image: node:16
+  script:
+    - npm install
+    - npm run build
+  artifacts:
+    paths:
+      - build/
+    expire_in: 1 week
+  tags:
+    - docker
+  except:
+    - schedules
+
+test_job:
+  stage: test
+  image: node:16
+  script:
+    - npm install
+    - npm test
+  coverage: '/Coverage: (\d+\.\d+)%/'
+  artifacts:
+    paths:
+      - coverage/
+    reports:
+      junit: coverage/junit.xml
+    expire_in: 1 week
+  tags:
+    - docker
+  except:
+    - schedules
+  parallel: 2
+
+# Security scanning jobs following DevSecOps principle of "shift left"
+trivy_scan:
+  stage: security
+  image: aquasec/trivy:latest
+  script:
+    - trivy image --exit-code 1 --severity HIGH,CRITICAL your-image-name
+  artifacts:
+    paths:
+      - trivy-report.json
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+sonarqube_scan:
+  stage: security
+  image: sonarsource/sonar-scanner-cli:latest
+  script:
+    - sonar-scanner -Dsonar.projectKey=uptimerobot_mcp -Dsonar.sources=. -Dsonar.host.url=http://your-sonarqube-url -Dsonar.login=your_token
+  artifacts:
+    paths:
+      - sonar-report.json
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+owasp_dependency_check:
+  stage: security
+  image: owasp/dependency-check:latest
+  script:
+    - dependency-check.sh --scan . --format HTML --out dependency-check-report.html
+  artifacts:
+    paths:
+      - dependency-check-report.html
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+blackduck_scan:
+  stage: security
+  image: synopsys/blackduck:latest
+  script:
+    - detect.sh --blackduck.url=http://your-blackduck-url --blackduck.api.token=your-token --detect.project.name=uptimerobot_mcp
+  artifacts:
+    paths:
+      - blackduck-report.json
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+coverity_scan:
+  stage: security
+  image: synopsys/coverity:latest
+  script:
+    - cov-build --dir cov-int make
+    - cov-analyze --dir cov-int
+    - cov-commit-defects --dir cov-int --host your-coverity-host --user your-user --password your-password
+  artifacts:
+    paths:
+      - coverity-report.html
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+dast_scan:
+  stage: security
+  image: owasp/zap2docker-stable:latest
+  script:
+    - zap-baseline.py -t http://your-application-url -r dast-report.html
+  artifacts:
+    paths:
+      - dast-report.html
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+hashicorp_vaults:
+  stage: security
+  image: hashicorp/vault:latest
+  script:
+    - vault login -method=token token=your-vault-token
+    - vault kv get -field=value secret/uptimerobot_mcp-secret-path > secret.txt
+    - echo 'Secrets retrieved from HashiCorp Vault'
+  artifacts:
+    paths:
+      - secret.txt
+    expire_in: 1 day
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+deploy_job:
+  stage: deploy
+  script:
+    - echo 'Deployment script needs to be implemented for uptimerobot_mcp'
+    - echo 'Consider using deployment tools like Helm, Terraform, or direct kubectl commands'
+  environment:
+    name: production
+    url: http://your-production-url
+  when: manual
+  interruptible: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+  needs: ["trivy_scan", "sonarqube_scan", "owasp_dependency_check", "blackduck_scan", "coverity_scan", "dast_scan", "hashicorp_vaults"]

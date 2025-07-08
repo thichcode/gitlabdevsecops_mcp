@@ -1,0 +1,218 @@
+# GitLab CI configuration generated for Node.js/TypeScript project 'matomo_mcp'
+# This configuration follows DevSecOps best practices for secure CI/CD pipelines.
+# Based on analysis of the codebase, this is a TypeScript-based MCP server application.
+
+stages:
+  - build
+  - test
+  - security
+  - deploy
+
+# Cache configuration to speed up builds by reusing node_modules across pipelines
+cache:
+  key: ${CI_COMMIT_REF_SLUG}
+  paths:
+    - node_modules/
+
+build_job:
+  stage: build
+  image: node:20
+  script:
+    - npm install
+    - npm run build
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 1 week
+  tags:
+    - docker
+  except:
+    - schedules
+
+test_job:
+  stage: test
+  image: node:20
+  script:
+    - npm install
+    - npm test
+  coverage: '/Coverage: (\d+\.\d+)%/'
+  artifacts:
+    paths:
+      - coverage/
+    reports:
+      junit: coverage/junit.xml
+    expire_in: 1 week
+  tags:
+    - docker
+  except:
+    - schedules
+  parallel: 2
+
+# Security scanning jobs following DevSecOps principle of "shift left"
+trivy_scan:
+  stage: security
+  image: aquasec/trivy:latest
+  script:
+    - trivy image --exit-code 1 --severity HIGH,CRITICAL your-image-name --format json > trivy-report.json
+    - echo "Trivy Scan Results: Check trivy-report.json for details. The job fails if HIGH or CRITICAL vulnerabilities are found (exit-code 1)."
+    - echo "Threshold: Fail if any HIGH or CRITICAL vulnerabilities are detected."
+  artifacts:
+    paths:
+      - trivy-report.json
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+sonarqube_scan:
+  stage: security
+  image: sonarsource/sonar-scanner-cli:latest
+  script:
+    - sonar-scanner -Dsonar.projectKey=matomo_mcp -Dsonar.sources=. -Dsonar.host.url=http://your-sonarqube-url -Dsonar.login=your_token -Dsonar.typescript.tsconfigPath=tsconfig.json
+    - echo "SonarQube Scan Results: Check SonarQube dashboard for detailed report after scan completion."
+    - echo "Threshold: Review Quality Gate status in SonarQube. Job is set to allow failure, but failing Quality Gate can be configured to fail pipeline via GitLab integration."
+  artifacts:
+    paths:
+      - sonar-report.json
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+owasp_dependency_check:
+  stage: security
+  image: owasp/dependency-check:latest
+  script:
+    - dependency-check.sh --scan . --format HTML --out dependency-check-report.html --failOnCVSS 7
+    - echo "OWASP Dependency Check Results: Check dependency-check-report.html for details."
+    - echo "Threshold: Configured to fail if CVSS score >= 7. Adjust --failOnCVSS value as needed."
+  artifacts:
+    paths:
+      - dependency-check-report.html
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+blackduck_scan:
+  stage: security
+  image: synopsys/blackduck:latest
+  script:
+    - detect.sh --blackduck.url=http://your-blackduck-url --blackduck.api.token=your-token --detect.project.name=matomo_mcp --detect.risk.report=true --detect.policy.check=true
+    - echo "Black Duck Scan Results: Check Black Duck dashboard for detailed report."
+    - echo "Threshold: Job fails if policy violations are detected (based on --detect.policy.check=true). Review report for pass/fail status."
+  artifacts:
+    paths:
+      - blackduck-report.json
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+coverity_scan:
+  stage: security
+  image: synopsys/coverity:latest
+  script:
+    - cov-build --dir cov-int make
+    - cov-analyze --dir cov-int
+    - cov-commit-defects --dir cov-int --host your-coverity-host --user your-user --password your-password
+    - echo "Coverity Scan Results: Check coverity-report.html or Coverity instance for detailed defect list."
+    - echo "Threshold: Job allows failure, but critical defects should be reviewed in Coverity dashboard. Configure policy in Coverity to enforce pass/fail criteria."
+  artifacts:
+    paths:
+      - coverity-report.html
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+dast_scan:
+  stage: security
+  image: owasp/zap2docker-stable:latest
+  script:
+    - zap-baseline.py -t http://your-application-url -r dast-report.html -m 10 -l WARN
+    - echo "DAST Scan Results: Check dast-report.html for vulnerabilities found."
+    - echo "Threshold: Configured with -l WARN to fail on WARN level or higher. Adjust -l (level) and -m (max alerts) for stricter/looser criteria."
+  artifacts:
+    paths:
+      - dast-report.html
+    expire_in: 30 days
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+hashicorp_vaults:
+  stage: security
+  image: hashicorp/vault:latest
+  script:
+    - vault login -method=token token=your-vault-token
+    - vault kv get -field=value secret/matomo_mcp-secret-path > secret.txt
+    - echo 'Secrets retrieved from HashiCorp Vault'
+    - echo "Vault Results: Check secret.txt for retrieved secrets. Job fails if login or retrieval fails."
+    - echo "Threshold: Ensure Vault access is successful; job failure indicates authentication or permission issues."
+  artifacts:
+    paths:
+      - secret.txt
+    expire_in: 1 day
+  allow_failure: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+    - develop
+    - /^release\/.*$/
+  needs: ["test_job"]
+
+deploy_job:
+  stage: deploy
+  script:
+    - echo 'Deployment script needs to be implemented for matomo_mcp'
+    - echo 'Consider using deployment tools like Helm, Terraform, or direct kubectl commands for Node.js application deployment'
+  environment:
+    name: production
+    url: http://your-production-url
+  when: manual
+  interruptible: true
+  tags:
+    - docker
+  only:
+    - master
+    - main
+  needs: ["trivy_scan", "sonarqube_scan", "owasp_dependency_check", "blackduck_scan", "coverity_scan", "dast_scan", "hashicorp_vaults"]
